@@ -71,6 +71,13 @@
     min-height:62px;background:rgba(0,0,0,.3);border-radius:12px;padding:10px 14px;display:flex;flex-wrap:wrap;
     align-items:center;gap:6px;font-size:1.55rem;font-family:Georgia,serif
   }
+  .expr{cursor:text}
+  .expr .tok{cursor:text;padding:0 1px}
+  .caret{display:inline-block;width:2px;height:1.25em;background:var(--gold);margin:0 -2px;animation:blink 1s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .card{touch-action:none}
+  .card.dragging{z-index:10;transition:none;box-shadow:0 14px 28px rgba(0,0,0,.5);opacity:.95}
+  .card.drop-target{outline:3px solid var(--gold);outline-offset:3px}
   .expr .placeholder{color:var(--muted);font-size:1rem;font-family:system-ui,sans-serif}
   .tok-card{background:var(--card);color:var(--black);border-radius:6px;padding:1px 8px;font-weight:bold}
   .tok-card.red{color:var(--red)}
@@ -79,9 +86,9 @@
   .expr-value{min-height:1.6em;text-align:right;color:var(--muted);margin:6px 4px 12px;font-size:1.1rem}
   .expr-value.hit{color:var(--ok);font-weight:bold}
 
-  .keypad{display:grid;grid-template-columns:repeat(8,1fr);gap:8px}
+  .keypad{display:grid;grid-template-columns:repeat(10,1fr);gap:8px}
   .keypad .btn{font-size:1.35rem;padding:10px 0}
-  @media (max-width:520px){.keypad{grid-template-columns:repeat(4,1fr)}}
+  @media (max-width:620px){.keypad{grid-template-columns:repeat(5,1fr)}}
   .actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:16px}
   .feedback{min-height:1.6em;text-align:center;margin-top:16px;font-size:1.05rem}
   .feedback.ok{color:var(--ok)}
@@ -154,7 +161,7 @@
       <ul class="rules">
         <li><b>A</b> vale 1 o 14 (el juego prueba ambos), <b>J</b> = 11, <b>Q</b> = 12, <b>K</b> = 13.</li>
         <li>La división solo vale si es exacta.</li>
-        <li>Contrarreloj de 3 minutos. Resolver: <b>+10</b> y hasta <b>+10</b> extra por rapidez.</li>
+        <li>Contrarreloj de 10 minutos. Resolver: <b>+10</b> y hasta <b>+10</b> extra por rapidez.</li>
         <li>Si crees que no hay solución, dilo: acertar da <b>+10</b>, fallar <b>−10</b>. Saltar cuesta <b>−3</b>.</li>
         <li>Cada combinación de cartas y dificultad tiene su propio ranking.</li>
       </ul>
@@ -171,7 +178,7 @@
   <!-- ===== Juego ===== -->
   <section id="screen-game" class="hidden">
     <div class="hud">
-      <div>Tiempo<b id="hud-time">3:00</b></div>
+      <div>Tiempo<b id="hud-time">10:00</b></div>
       <div id="hud-score-box">Puntos<b id="hud-score">0</b></div>
       <div>Resueltas<b id="hud-solved">0</b></div>
       <div>Mazo<b id="hud-deck">52</b></div>
@@ -190,7 +197,9 @@
       <button class="btn" data-key="/">÷</button>
       <button class="btn" data-key="(">(</button>
       <button class="btn" data-key=")">)</button>
-      <button class="btn" data-key="back" title="Borrar último">⌫</button>
+      <button class="btn" data-key="left" title="Mover cursor a la izquierda">◀</button>
+      <button class="btn" data-key="right" title="Mover cursor a la derecha">▶</button>
+      <button class="btn" data-key="back" title="Borrar antes del cursor">⌫</button>
       <button class="btn" data-key="clear" title="Borrar todo">C</button>
     </div>
 
@@ -201,7 +210,8 @@
       <button class="btn" id="btn-quit">Terminar</button>
     </div>
     <div id="feedback" class="feedback"></div>
-    <p class="kbd-help">Teclado: <b id="kbd-range">1–4</b> eligen carta · <b>+ − * / ( )</b> · <b>Retroceso</b> borra · <b>Esc</b> limpia</p>
+    <p class="kbd-help">Toca la expresión para mover el cursor y editar en medio · Arrastra una carta sobre otra para cambiarlas de lugar<br>
+      Teclado: <b id="kbd-range">1–4</b> eligen carta · <b>+ − * / ( )</b> · <b>← →</b> mueven el cursor · <b>Retroceso</b>/<b>Supr</b> borran · <b>Esc</b> limpia</p>
   </section>
 
   <!-- ===== Final ===== -->
@@ -241,12 +251,12 @@
    ===================================================================== */
 const CONFIG = {
   TARGET: 28,
-  GAME_SECONDS: 180,
+  GAME_SECONDS: 600,
 
   // Ranking global (opcional). Pega aquí la URL de tu Firebase Realtime Database, p. ej.:
   //   "https://juego-28-default-rtdb.firebaseio.com"
   // Si se deja vacío, cada jugador ve solo el ranking guardado en su navegador.
-  FIREBASE_URL: "",
+  FIREBASE_URL: "https://cards-1a011-default-rtdb.firebaseio.com",
 
   POINTS: {
     SOLVE: 10,
@@ -471,6 +481,8 @@ const state = {
   deck: [],
   hand: [],
   tokens: [],
+  cursor: 0,          // posición del cursor dentro de la expresión
+  order: [],          // orden en pantalla de las cartas de la mano
   score: 0,
   solved: 0,
   noSolOk: 0,
@@ -549,7 +561,9 @@ function dealHand() {
   let reshuffled = false;
   if (state.deck.length < state.cards) { state.deck = newDeck(); reshuffled = true; }
   state.hand = state.deck.splice(0, state.cards);
+  state.order = state.hand.map((_, i) => i);   // orden en que se muestran las cartas
   state.tokens = [];
+  state.cursor = 0;
   state.handStart = Date.now();
   state.handId++;
   state.locked = false;
@@ -567,59 +581,148 @@ function renderHud() {
 
 const FACE_LABEL = { A: 'A', J: 'J', Q: 'Q', K: 'K' };
 
+// Las fichas de la expresión guardan el índice original de la carta (t.i),
+// así que reordenar las cartas en pantalla no altera la expresión.
 function renderHand(animate = false) {
   const used = usedCards();
   const hand = $('hand');
   hand.innerHTML = '';
-  state.hand.forEach((c, i) => {
+  state.order.forEach((i, pos) => {
+    const c = state.hand[i];
     const slot = document.createElement('div');
     slot.className = 'slot';
     const btn = document.createElement('button');
     btn.className = 'card' + (c.red ? ' red' : '') + (used.has(i) ? ' used' : '') + (animate ? ' deal' : '');
-    if (animate) btn.style.animationDelay = (i * 70) + 'ms';
+    btn.dataset.pos = pos;
+    if (animate) btn.style.animationDelay = (pos * 70) + 'ms';
     btn.setAttribute('aria-label', `${c.rank} de ${c.suit}`);
     const center = FACE_LABEL[c.rank] ? `<span class="face">${c.rank}</span>` : c.suit;
     btn.innerHTML =
       `<span class="corner">${c.rank}<br>${c.suit}</span>` +
       `<span class="pip">${center}</span>` +
       `<span class="corner br">${c.rank}<br>${c.suit}</span>`;
-    btn.addEventListener('click', () => press({ t: 'card', i }));
+    btn.addEventListener('click', () => {
+      if (btn.dataset.dragged) return;           // fue un arrastre, no un clic
+      press({ t: 'card', i });
+    });
+    enableDrag(btn, pos);
     const hint = document.createElement('div');
     hint.className = 'hint';
-    hint.innerHTML = `<kbd>${i + 1}</kbd>${c.values.join(' ó ')}`;
+    hint.innerHTML = `<kbd>${pos + 1}</kbd>${c.values.join(' ó ')}`;
     slot.append(btn, hint);
     hand.append(slot);
   });
 }
 
+// ----- Arrastrar una carta sobre otra para intercambiarlas (mouse y táctil) -----
+function enableDrag(btn, pos) {
+  btn.addEventListener('pointerdown', e => {
+    if (!state.active || e.button !== 0) return;
+    const start = { x: e.clientX, y: e.clientY };
+    let dragging = false;
+    let target = null;
+    btn.setPointerCapture(e.pointerId);
+
+    const cardAt = (x, y) => {
+      for (const el of $('hand').querySelectorAll('.card')) {
+        if (el === btn) continue;
+        const r = el.getBoundingClientRect();
+        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return el;
+      }
+      return null;
+    };
+    const onMove = ev => {
+      const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
+      if (!dragging && Math.hypot(dx, dy) > 8) {
+        dragging = true;
+        btn.dataset.dragged = '1';
+        btn.classList.add('dragging');
+      }
+      if (!dragging) return;
+      btn.style.transform = `translate(${dx}px, ${dy}px) rotate(3deg) scale(1.06)`;
+      const t = cardAt(ev.clientX, ev.clientY);
+      if (t !== target) {
+        if (target) target.classList.remove('drop-target');
+        if (t) t.classList.add('drop-target');
+        target = t;
+      }
+    };
+    const finish = ev => {
+      btn.removeEventListener('pointermove', onMove);
+      btn.removeEventListener('pointerup', finish);
+      btn.removeEventListener('pointercancel', finish);
+      if (!dragging) return;
+      const t = ev.type === 'pointerup' ? cardAt(ev.clientX, ev.clientY) : null;
+      if (t) swapCards(pos, Number(t.dataset.pos));
+      else renderHand();
+      setTimeout(() => delete btn.dataset.dragged, 0);
+    };
+    btn.addEventListener('pointermove', onMove);
+    btn.addEventListener('pointerup', finish);
+    btn.addEventListener('pointercancel', finish);
+  });
+}
+
+function swapCards(a, b) {
+  [state.order[a], state.order[b]] = [state.order[b], state.order[a]];
+  renderHand();
+}
+
 function usedCards() {
   return new Set(state.tokens.filter(t => t.t === 'card').map(t => t.i));
 }
+function depthOf(tokens) {
+  return tokens.reduce((d, t) => d + (t.t === '(') - (t.t === ')'), 0);
+}
 function openParens() {
-  return state.tokens.reduce((d, t) => d + (t.t === '(') - (t.t === ')'), 0);
+  return Math.max(0, depthOf(state.tokens));
 }
 
+// Se valida contra la ficha que queda justo antes del cursor
 function canAdd(tok) {
-  const last = state.tokens[state.tokens.length - 1];
-  const afterValue = last && (last.t === 'card' || last.t === ')');
+  const prev = state.tokens[state.cursor - 1];
+  const afterValue = prev && (prev.t === 'card' || prev.t === ')');
   switch (tok.t) {
     case 'card': return !afterValue && !usedCards().has(tok.i);
     case 'op':   return Boolean(afterValue);
     case '(':    return !afterValue;
-    case ')':    return Boolean(afterValue) && openParens() > 0;
+    case ')':    return Boolean(afterValue) && depthOf(state.tokens.slice(0, state.cursor)) > 0;
   }
   return false;
 }
 
 function press(tok) {
   if (!state.active || state.locked) return;
-  if (tok.t === 'back') state.tokens.pop();
-  else if (tok.t === 'clear') state.tokens = [];
-  else if (canAdd(tok)) state.tokens.push(tok);
-  else return;
+  const n = state.tokens.length;
+  switch (tok.t) {
+    case 'back':
+      if (state.cursor === 0) return;
+      state.tokens.splice(--state.cursor, 1);
+      break;
+    case 'del':
+      if (state.cursor >= n) return;
+      state.tokens.splice(state.cursor, 1);
+      break;
+    case 'clear':
+      state.tokens = []; state.cursor = 0;
+      break;
+    case 'left':  state.cursor = Math.max(0, state.cursor - 1); renderExpr(); return;
+    case 'right': state.cursor = Math.min(n, state.cursor + 1); renderExpr(); return;
+    case 'home':  state.cursor = 0; renderExpr(); return;
+    case 'end':   state.cursor = n; renderExpr(); return;
+    default:
+      if (!canAdd(tok)) return;
+      state.tokens.splice(state.cursor++, 0, tok);
+  }
   renderHand();
   renderExpr();
   checkWin();
+}
+
+function setCursor(pos) {
+  if (!state.active || state.locked) return;
+  state.cursor = Math.max(0, Math.min(state.tokens.length, pos));
+  renderExpr();
 }
 
 const OP_SYMBOL = { '+': '+', '-': '−', '*': '×', '/': '÷' };
@@ -628,19 +731,33 @@ function renderExpr() {
   const box = $('expr');
   box.classList.remove('win');
   box.innerHTML = '';
-  if (!state.tokens.length) {
-    box.innerHTML = '<span class="placeholder">Toca las cartas y los operadores para armar tu expresión…</span>';
-  }
-  for (const t of state.tokens) {
+  const caret = () => { const c = document.createElement('span'); c.className = 'caret'; return c; };
+
+  state.tokens.forEach((t, k) => {
+    if (k === state.cursor) box.append(caret());
     const span = document.createElement('span');
     if (t.t === 'card') {
       const c = state.hand[t.i];
-      span.className = 'tok-card' + (c.red ? ' red' : '');
+      span.className = 'tok tok-card' + (c.red ? ' red' : '');
       span.textContent = c.rank + c.suit;
     } else {
+      span.className = 'tok';
       span.textContent = t.t === 'op' ? OP_SYMBOL[t.v] : t.t;
     }
+    // clic en la mitad izquierda → cursor antes; en la derecha → después
+    span.addEventListener('click', ev => {
+      ev.stopPropagation();
+      const r = span.getBoundingClientRect();
+      setCursor(ev.clientX < r.left + r.width / 2 ? k : k + 1);
+    });
     box.append(span);
+  });
+  if (state.cursor === state.tokens.length) box.append(caret());
+  if (!state.tokens.length) {
+    const ph = document.createElement('span');
+    ph.className = 'placeholder';
+    ph.textContent = 'Toca las cartas y los operadores para armar tu expresión…';
+    box.append(ph);
   }
   for (let k = openParens(); k > 0; k--) {
     const ghost = document.createElement('span');
@@ -652,8 +769,9 @@ function renderExpr() {
   const valEl = $('expr-value');
   valEl.classList.remove('hit');
   valEl.textContent = '';
+  if (!state.tokens.length) return;
   const res = currentValues();
-  if (res === null) return;
+  if (res === null) { valEl.textContent = 'Expresión incompleta'; return; }
   if (!res.length) { valEl.textContent = 'División no exacta'; return; }
   if (res.includes(CONFIG.TARGET)) {
     valEl.textContent = `= ${CONFIG.TARGET}`;
@@ -858,10 +976,11 @@ function init() {
   $('btn-quit').addEventListener('click', quitGame);
   $('name').addEventListener('keydown', e => { if (e.key === 'Enter') startGame('timed'); });
 
+  $('expr').addEventListener('click', () => setCursor(state.tokens.length));
   for (const b of document.querySelectorAll('.keypad button')) {
     b.addEventListener('click', () => {
       const k = b.dataset.key;
-      if (k === 'back' || k === 'clear') press({ t: k });
+      if (['back', 'clear', 'left', 'right'].includes(k)) press({ t: k });
       else if (k === '(' || k === ')') press({ t: k });
       else press({ t: 'op', v: k });
     });
@@ -874,12 +993,17 @@ function init() {
     if (!state.active || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target.tagName === 'INPUT') return;
     const k = e.key;
-    if (/^[1-9]$/.test(k) && Number(k) <= state.hand.length) press({ t: 'card', i: Number(k) - 1 });
+    if (/^[1-9]$/.test(k) && Number(k) <= state.hand.length) press({ t: 'card', i: state.order[Number(k) - 1] });
     else if ('+-*/'.includes(k) && k.length === 1) press({ t: 'op', v: k });
     else if (k === 'x' || k === 'X') press({ t: 'op', v: '*' });
     else if (k === '(' || k === ')') press({ t: k });
     else if (k === 'Backspace') press({ t: 'back' });
-    else if (k === 'Escape' || k === 'Delete') press({ t: 'clear' });
+    else if (k === 'Delete') press({ t: 'del' });
+    else if (k === 'Escape') press({ t: 'clear' });
+    else if (k === 'ArrowLeft') press({ t: 'left' });
+    else if (k === 'ArrowRight') press({ t: 'right' });
+    else if (k === 'Home') press({ t: 'home' });
+    else if (k === 'End') press({ t: 'end' });
     else return;
     e.preventDefault();
   });
